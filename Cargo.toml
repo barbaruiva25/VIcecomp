@@ -1,0 +1,97 @@
+[workspace]
+resolver = "2"
+members = [
+    "vicomp-launcher",
+    "vicomp-core",
+]
+
+[workspace.package]
+name = "vicomp"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["VIcomp Team"]
+
+[workspace.dependencies]
+# GUI Framework
+eframe = { version = "0.28", features = ["default", "accesskit", "persistence", "wgpu", "glow"] }
+egui = { version = "0.28", features = ["default", "accesskit", "serde"] }
+
+# Async Runtime
+tokio = { version = "1.38", features = ["full"] }
+
+# Windows APIs
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Direct3D12",
+    "Win32_Graphics_Direct3D",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_Storage_FileSystem",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Environment",
+    "Win32_System_Performance",
+    "Win32_System_Memory",
+    "Win32_System_Power",
+    "Win32_Devices_HumanInterfaceDevice",
+    "Win32_System_SystemServices",
+    "Win32_Security",
+] }
+
+# GitHub API
+reqwest = { version = "0.12", features = ["json", "rustls-tls", "blocking"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+# Controller Support
+gilrs = "0.10"
+
+# Image handling
+image = { version = "0.25", features = ["png", "ico", "dds", "bmp", "jpeg", "tiff"] }
+
+# DDS/BCn texture support
+ddsfile = "0.6"
+
+# Logging
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+
+# Configuration
+config = "0.14"
+toml = "0.8"
+
+# File watching
+notify = { version = "6.1", features = ["crossbeam-channel"] }
+
+# ZIP handling
+zip = "0.6"
+
+# Semver for version comparison
+semver = "1.0"
+
+# Date/time formatting
+chrono = { version = "0.4", features = ["serde"] }
+
+# File dialogs
+rfd = "0.13"
+
+# Build dependencies
+winres = { version = "0.1" }
+embed-resource = { version = "1.8" }
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+opt-level = 3
+debug = false
+strip = true
+
+[profile.release-with-debug]
+inherits = "release"
+debug = true

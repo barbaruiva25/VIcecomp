@@ -1,0 +1,11 @@
+/target
+**/*.rs.bk
+Cargo.lock
+*.pdb
+*.lnk
+.vscode
+.idea
+*.exe
+!assets/icon.ico
+!assets/icon.png
+!assets/bg_vice.jpeg
