@@ -7508,14 +7508,20 @@ fn patch_zrox_f4(settings_path: &Path) {
     for line in content.lines() {
         let t = line.trim_start();
         if t.starts_with("key.menu") {
-            lines.push("key.menu = F4".to_string());
-            found_menu = true;
+            if !found_menu {
+                lines.push("key.menu = F4".to_string());
+                found_menu = true;
+            }
         } else if t.starts_with("language") {
-            lines.push("language = pt-BR".to_string());
-            found_lang = true;
+            if !found_lang {
+                lines.push("language = pt-BR".to_string());
+                found_lang = true;
+            }
         } else if t.starts_with("pad.menu") {
-            lines.push("pad.menu = View+Menu".to_string());
-            found_pad = true;
+            if !found_pad {
+                lines.push("pad.menu = View+Menu".to_string());
+                found_pad = true;
+            }
         } else if t.starts_with("pad.spawn_vehicle") && !found_pad {
             lines.push("pad.menu = View+Menu".to_string());
             found_pad = true;
