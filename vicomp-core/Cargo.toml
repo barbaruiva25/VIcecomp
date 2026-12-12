@@ -39,6 +39,7 @@ zip = { workspace = true }
 dirs = "5.0"
 chrono = { workspace = true }
 sysinfo = "0.32"
+winreg = "0.10"
 
 [build-dependencies]
 winres = { workspace = true }

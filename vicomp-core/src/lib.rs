@@ -17,7 +17,7 @@ pub mod updater;
 pub mod hardware;
 
 pub use error::{CoreError, CoreResult};
-pub use config::{Preset, GraphicsConfig, HardwareInfo};
+pub use config::{Preset, GraphicsConfig, HardwareInfo, RadioConfig};
 pub use device::D3D12Device;
 pub use vram::{VramManager, VramBudget};
 pub use texture::{TextureManager, TextureHandle, TextureStreamingConfig};
@@ -26,3 +26,4 @@ pub use controller::ControllerManager;
 pub use game_locator::GameLocator;
 pub use larp_integration::LarpRuntime;
 pub use hardware::{GpuVendor, GpuInfo, CpuInfo, RamInfo, SystemStatus, detect_hardware, query_system_status, calibrate_recommendations};
+pub use updater::{ReleaseInfo, fetch_releases, check_best, fetch_tags};

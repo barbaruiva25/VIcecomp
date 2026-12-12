@@ -1,4 +1,4 @@
-//! Configuration types for Nvidi VIce
+﻿//! Configuration types for VIcomp
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -8,6 +8,8 @@ use dirs;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Preset {
+    /// Recomendado automaticamente conforme GPU/VRAM/RAM detectadas.
+    AutoRecommended,
     /// Competitive / Maximum FPS (8GB Safe) - Prioritizes frame rate, VRAM locked at 6.8 GB
     CompetitiveMaxFps,
     /// Balanced (1080p Fluid) - Upscaling Quality, medium/high textures with fast eviction
@@ -18,13 +20,14 @@ pub enum Preset {
 
 impl Default for Preset {
     fn default() -> Self {
-        Preset::Balanced1080p
+        Preset::AutoRecommended
     }
 }
 
 impl Preset {
     pub fn all() -> &'static [Preset] {
         &[
+            Preset::AutoRecommended,
             Preset::CompetitiveMaxFps,
             Preset::Balanced1080p,
             Preset::VisualQuality,
@@ -33,6 +36,7 @@ impl Preset {
 
     pub fn display_name(&self) -> &'static str {
         match self {
+            Preset::AutoRecommended => "AUTOMÁTICO (Recomendado para seu PC)",
             Preset::CompetitiveMaxFps => "Competitivo / Máximo FPS (8GB Safe)",
             Preset::Balanced1080p => "Equilibrado (1080p Fluido)",
             Preset::VisualQuality => "Qualidade Visual (Limite 8GB)",
@@ -41,6 +45,7 @@ impl Preset {
 
     pub fn description(&self) -> &'static str {
         match self {
+            Preset::AutoRecommended => "Calcula VRAM, upscaling e texturas conforme a GPU/CPU/RAM detectadas (Entrada, Intermediário ou Entusiasta)",
             Preset::CompetitiveMaxFps => "Prioriza taxa de quadros, orçamento de VRAM travado em 6.8 GB, upscaling Performance e Ray Tracing desligado",
             Preset::Balanced1080p => "Upscaling Quality, texturas médias/altas com eviction rápido e Frame Gen 2X",
             Preset::VisualQuality => "Máxima fidelidade possível sem estourar os 8 GB físicos para a RAM compartilhada",
@@ -49,6 +54,7 @@ impl Preset {
 
     pub fn to_graphics_config(&self) -> GraphicsConfig {
         match self {
+            Preset::AutoRecommended => GraphicsConfig::default(),
             Preset::CompetitiveMaxFps => GraphicsConfig {
                 vram_budget_mb: 6800,
                 upscaling_mode: UpscalingMode::Performance,
@@ -157,6 +163,9 @@ pub struct GraphicsConfig {
     pub max_fps: Option<u32>,
     pub hdr: bool,
     pub color_space: ColorSpace,
+    /// Overlay de métricas (CPU/GPU/VRAM/FPS) durante o jogo.
+    #[serde(default)]
+    pub overlay: bool,
 }
 
 impl Default for GraphicsConfig {
@@ -178,6 +187,7 @@ impl Default for GraphicsConfig {
             max_fps: None,
             hdr: false,
             color_space: ColorSpace::Srgb,
+            overlay: true,
         }
     }
 }
@@ -336,6 +346,91 @@ pub struct AppConfig {
     /// Tema claro do launcher (icone de sol no topo).
     #[serde(default)]
     pub light_mode: bool,
+    /// Repositório GitHub personalizado para updates (formato: "owner/repo").
+    /// Se vazio, usa o padrão "larpcity/larp".
+    #[serde(default)]
+    pub custom_repo: String,
+    /// URL base do servidor Git personalizado (Gitea, Forgejo, GitLab, etc).
+    /// Exemplo: "https://git.larpcity.xyz/api/v1"
+    /// Se vazio, usa GitHub API (https://api.github.com).
+    #[serde(default)]
+    pub custom_git_api_url: String,
+    /// Configuração de rádios/música personalizadas.
+    #[serde(default)]
+    pub radios: Vec<RadioConfig>,
+    /// Pasta onde as rádios e músicas serão armazenadas (padrão: larp_path/mods/radios).
+    #[serde(default)]
+    pub radios_folder: Option<PathBuf>,
+    /// Caminho do Z-ROX Mod Menu (padrão: larp_path/mods/Z-ROX).
+    #[serde(default)]
+    pub zrox_path: Option<PathBuf>,
+    /// Nome do executável do jogo (padrão: "larp.exe").
+    /// Exemplo para Scarlet: "scarlet.exe"
+    #[serde(default = "default_game_exe_name")]
+    pub game_exe_name: String,
+    /// Subpasta do executável dentro da pasta do jogo (padrão: "bin").
+    /// Exemplo: "bin" ou "." se o exe está na raiz
+    #[serde(default = "default_game_bin_subfolder")]
+    pub game_bin_subfolder: String,
+    /// URL do repositório GitHub do runner ativo (formato: "owner/repo" ou URL completa).
+    /// Padrão: "larpcity/larp". Exemplo para vodka: "vodka-project/vodka"
+    #[serde(default = "default_runner_repo")]
+    pub runner_repo: String,
+    /// Nome do runner ativo (para exibição).
+    #[serde(default = "default_runner_name")]
+    pub runner_name: String,
+    /// Versão do runner atualmente instalada.
+    #[serde(default)]
+    pub runner_version: String,
+    /// Link completo das releases do runner no GitHub (fonte de verdade para troca).
+    #[serde(default = "default_runner_releases_url")]
+    pub runner_releases_url: String,
+    /// Runner alternativo ativo (ex.: vodka). Vazio = LARP padrǜo.
+    #[serde(default)]
+    pub active_runner_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RadioConfig {
+    pub id: String,
+    pub name: String,
+    pub icon_path: Option<String>,
+    pub music_files: Vec<String>,
+    pub enabled: bool,
+}
+
+impl Default for RadioConfig {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            icon_path: None,
+            music_files: Vec::new(),
+            enabled: true,
+        }
+    }
+}
+
+impl RadioConfig {
+    pub fn new(id: &str, name: &str) -> Self {
+        Self {
+            id: id.to_string(),
+            name: name.to_string(),
+            icon_path: None,
+            music_files: Vec::new(),
+            enabled: true,
+        }
+    }
+
+    pub fn mymusic() -> Self {
+        Self {
+            id: "mymusic".to_string(),
+            name: "MyMusic".to_string(),
+            icon_path: None,
+            music_files: Vec::new(),
+            enabled: true,
+        }
+    }
 }
 
 fn default_true() -> bool {
@@ -344,6 +439,26 @@ fn default_true() -> bool {
 
 fn default_profile_name() -> String {
     "principal".to_string()
+}
+
+fn default_game_exe_name() -> String {
+    "larp.exe".to_string()
+}
+
+fn default_game_bin_subfolder() -> String {
+    "bin".to_string()
+}
+
+fn default_runner_repo() -> String {
+    "larpcity/larp".to_string()
+}
+
+fn default_runner_name() -> String {
+    "LARP".to_string()
+}
+
+fn default_runner_releases_url() -> String {
+    "https://github.com/larpcity/larp/releases".to_string()
 }
 
 fn default_profiles_dir() -> PathBuf {
@@ -382,6 +497,18 @@ impl Default for AppConfig {
             selected_runner: None,
             last_seen_release: None,
             light_mode: false,
+            custom_repo: String::new(),
+            custom_git_api_url: String::new(),
+            radios: vec![RadioConfig::mymusic()],
+            radios_folder: None,
+            zrox_path: None,
+            game_exe_name: default_game_exe_name(),
+            game_bin_subfolder: default_game_bin_subfolder(),
+            runner_repo: default_runner_repo(),
+            runner_name: default_runner_name(),
+            runner_version: String::new(),
+            runner_releases_url: default_runner_releases_url(),
+            active_runner_id: String::new(),
         }
     }
 }

@@ -9,6 +9,10 @@ publish = false
 name = "VIcomp"
 path = "src/main.rs"
 
+[[bin]]
+name = "vicomp-radio-overlay"
+path = "src/bin/vicomp_radio_overlay.rs"
+
 [dependencies]
 vicomp-core = { path = "../vicomp-core" }
 eframe = { workspace = true }
@@ -25,6 +29,8 @@ semver = { workspace = true }
 zip = { workspace = true }
 dirs = "5.0"
 image = { workspace = true }
+ddsfile = "0.6"
+url = "2.5"
 notify = { workspace = true }
 crossbeam = "0.8"
 anyhow = "1.0"
@@ -32,6 +38,8 @@ chrono = { workspace = true }
 rfd = { workspace = true }
 gilrs = { workspace = true }
 windows = { workspace = true }
+sha2 = "0.10"
+winreg = "0.10"
 
 [build-dependencies]
 winres = { workspace = true }

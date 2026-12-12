@@ -4,7 +4,6 @@ use serde::{Deserialize, Serialize};
 use sysinfo::System;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::Foundation::*;
-use windows::core::Interface;
 
 /// GPU vendor identification
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -72,7 +71,101 @@ pub struct SystemStatus {
     pub ram: RamInfo,
 }
 
-/// Detect GPU via DXGI
+/// Lê a versão do driver e (fallback) os dados da GPU no registro do Windows.
+#[cfg(windows)]
+fn driver_version_from_registry() -> Option<String> {
+    use winreg::enums::*;
+    use winreg::RegKey;
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    let class = hklm
+        .open_subkey("SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}")
+        .ok()?;
+    for sub in class.enum_keys().flatten() {
+        if sub.len() == 4 && sub.chars().all(|c| c.is_ascii_digit()) {
+            if let Ok(key) = class.open_subkey(&sub) {
+                if let Ok(v) = key.get_value::<String, _>("DriverVersion") {
+                    if !v.trim().is_empty() {
+                        return Some(v);
+                    }
+                }
+            }
+        }
+    }
+    hklm.open_subkey("SOFTWARE\\NVIDIA Corporation\\Global")
+        .ok()
+        .and_then(|k| k.get_value::<String, _>("Version").ok())
+}
+
+#[cfg(not(windows))]
+fn driver_version_from_registry() -> Option<String> {
+    None
+}
+
+/// Fallback de detecção da GPU pelo registro (quando o DXGI falha).
+#[cfg(windows)]
+fn detect_gpu_registry() -> Option<GpuInfo> {
+    use winreg::enums::*;
+    use winreg::RegKey;
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    let class = hklm
+        .open_subkey("SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}")
+        .ok()?;
+
+    let mut best: Option<GpuInfo> = None;
+    let mut best_vram = 0u64;
+    for sub in class.enum_keys().flatten() {
+        if sub.len() != 4 || !sub.chars().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        let Ok(key) = class.open_subkey(&sub) else {
+            continue;
+        };
+        let Ok(name) = key.get_value::<String, _>("DriverDesc") else {
+            continue;
+        };
+        if name.trim().is_empty() {
+            continue;
+        }
+        let vram_bytes = key
+            .get_value::<u64, _>("HardwareInformation.qwMemorySize")
+            .or_else(|_| key.get_value::<u32, _>("HardwareInformation.MemorySize").map(u64::from))
+            .unwrap_or(0);
+        if vram_bytes == 0 && name.to_lowercase().contains("basic") {
+            continue;
+        }
+        let lower = name.to_lowercase();
+        let vendor = if lower.contains("nvidia") {
+            GpuVendor::Nvidia
+        } else if lower.contains("amd") || lower.contains("radeon") {
+            GpuVendor::Amd
+        } else if lower.contains("intel") {
+            GpuVendor::Intel
+        } else {
+            GpuVendor::Other
+        };
+        if vram_bytes >= best_vram {
+            best_vram = vram_bytes;
+            best = Some(GpuInfo {
+                name: name.trim().to_string(),
+                vendor,
+                vendor_id: match vendor {
+                    GpuVendor::Nvidia => 0x10DE,
+                    GpuVendor::Amd => 0x1002,
+                    GpuVendor::Intel => 0x8086,
+                    GpuVendor::Other => 0,
+                },
+                device_id: 0,
+                vram_mb: vram_bytes / (1024 * 1024),
+                driver_version: key
+                    .get_value::<String, _>("DriverVersion")
+                    .unwrap_or_else(|_| "Unknown".to_string()),
+            });
+        }
+    }
+    best
+}
+
+/// Detect GPU via DXGI (com fallback pelo registro do Windows)
 fn detect_gpu() -> Option<GpuInfo> {
     unsafe {
         let factory: IDXGIFactory1 = match CreateDXGIFactory1() {
@@ -114,21 +207,9 @@ fn detect_gpu() -> Option<GpuInfo> {
                 let device_id = desc.DeviceId;
                 let vendor = GpuVendor::from_vendor_id(vendor_id);
 
-                // Try to get driver version via IDXGIAdapter3
-                let driver_version = if let Ok(adapter3) = adapter.cast::<IDXGIAdapter3>() {
-                    let mut driver_desc: DXGI_QUERY_VIDEO_MEMORY_INFO = std::mem::zeroed();
-                    if adapter3.QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut driver_desc).is_ok() {
-                        format!("{}.{}.{}.{}",
-                            (driver_desc.Budget >> 48) & 0xFFFF,
-                            (driver_desc.Budget >> 32) & 0xFFFF,
-                            (driver_desc.Budget >> 16) & 0xFFFF,
-                            driver_desc.Budget & 0xFFFF)
-                    } else {
-                        "Unknown".to_string()
-                    }
-                } else {
-                    "Unknown".to_string()
-                };
+                // Versão real do driver vem do registro (DXGI não expõe).
+                let driver_version = driver_version_from_registry()
+                    .unwrap_or_else(|| "Unknown".to_string());
 
                 best_gpu = Some(GpuInfo {
                     name,
@@ -144,6 +225,7 @@ fn detect_gpu() -> Option<GpuInfo> {
 
         best_gpu
     }
+    .or_else(detect_gpu_registry)
 }
 
 /// Detect CPU via sysinfo
