@@ -30,6 +30,17 @@ use std::sync::{
 use std::time::{Duration, Instant};
 use serde_json;
 
+// Payloads embutidos do sync universal de mods (rádio BBC + Z-ROX PT-BR +
+// helper Select+Start). São gravados na pasta do runner ativo a cada
+// lançamento, então funcionam em qualquer runner (LARP, VODKA e outros)
+// sem depender de arquivos soltos no disco.
+const PAYLOAD_BBC_MODS: &[u8] = include_bytes!("../assets/payloads/bbc_mods.dll");
+const PAYLOAD_CUSTOM_RADIO: &[u8] = include_bytes!("../assets/payloads/custom_radio.dll");
+const PAYLOAD_XINPUT: &[u8] = include_bytes!("../assets/payloads/xinput1_4.dll");
+const PAYLOAD_ZROX_PTBR: &[u8] =
+    include_bytes!("../assets/payloads/Z-ROX-cyberlixo-version-ptbr.exe");
+const PAYLOAD_ZROX_PAD_TOGGLE: &[u8] = include_bytes!("../assets/payloads/zrox-pad-toggle.exe");
+
 // ---------------------------------------------------------------------------
 // Paleta Vice City
 // ---------------------------------------------------------------------------
@@ -3018,11 +3029,20 @@ impl LauncherApp {
                     format!("Z-ROX PT-BR não sincronizado (opcional): {e}"),
                 ),
             }
+            match sync_mods_to_runner(&job) {
+                Ok(m) => emit(&tx, &ctx2, 0.068, m),
+                Err(e) => emit(
+                    &tx,
+                    &ctx2,
+                    0.068,
+                    format!("Sync universal de mods falhou (opcional): {e}"),
+                ),
+            }
             emit(
                 &tx,
                 &ctx2,
                 0.07,
-                "Rádios personalizadas sincronizadas com o jogo (overlay na tecla F1).",
+                "Rádios personalizadas sincronizadas com o jogo (seletor nativo + overlay na tecla F1).",
             );
 
             let play_log = job.larp.join("logs").join("play.log");
@@ -3209,11 +3229,12 @@ impl LauncherApp {
                     Err(e) => emit(&tx, &ctx2, 0.97, format!("Z-ROX: {e}")),
                 }
                 spawn_radio_overlay(&job);
+                spawn_pad_toggle(&job);
                 emit(
                     &tx,
                     &ctx2,
                     0.99,
-                    "Overlay de rádio iniciado (tecla F1 dentro do jogo).",
+                    "F1: Rádios Personalizadas | F4 ou Select+Start (View+Menu): Z-ROX PT-BR | F9/F10: menus do runner.",
                 );
                 emit(&tx, &ctx2, 1.0, "Jogo iniciado!");
                 let _ = tx.send(LaunchMsg::Done("Jogo iniciado com sucesso.".to_string()));
@@ -6023,10 +6044,24 @@ impl LauncherApp {
     }
 
     fn bbc_radio_installed(&self) -> bool {
-        self.larp_dir
+        // Os payloads vêm embutidos no VIcomp e são gravados no runner ativo
+        // durante o lançamento (sync universal), então basta haver payload.
+        if !PAYLOAD_BBC_MODS.is_empty() && !PAYLOAD_CUSTOM_RADIO.is_empty() {
+            return true;
+        }
+        let in_larp = self
+            .larp_dir
             .as_ref()
             .map(|d| d.join("bin").join("bbc_mods.dll").exists())
-            .unwrap_or(false)
+            .unwrap_or(false);
+        let in_runner = self
+            .runner_work_dir()
+            .map(|d| {
+                d.join("mods").join("bbc_mods.dll").exists()
+                    || d.join("bbc_mods.dll").exists()
+            })
+            .unwrap_or(false);
+        in_larp || in_runner
     }
 
     /// Sincroniza uma rádio com o jogo (base + pasta do runner ativo).
@@ -7456,11 +7491,19 @@ fn zrox_exe_in(dir: &Path) -> Option<PathBuf> {
 }
 
 fn patch_zrox_f4(settings_path: &Path) {
+    if !settings_path.exists() {
+        let _ = std::fs::write(
+            settings_path,
+            "language = pt-BR\nkey.menu = F4\npad.menu = View+Menu\n",
+        );
+        return;
+    }
     let Ok(content) = std::fs::read_to_string(settings_path) else {
         return;
     };
     let mut found_menu = false;
     let mut found_lang = false;
+    let mut found_pad = false;
     let mut lines: Vec<String> = Vec::new();
     for line in content.lines() {
         let t = line.trim_start();
@@ -7470,6 +7513,13 @@ fn patch_zrox_f4(settings_path: &Path) {
         } else if t.starts_with("language") {
             lines.push("language = pt-BR".to_string());
             found_lang = true;
+        } else if t.starts_with("pad.menu") {
+            lines.push("pad.menu = View+Menu".to_string());
+            found_pad = true;
+        } else if t.starts_with("pad.spawn_vehicle") && !found_pad {
+            lines.push("pad.menu = View+Menu".to_string());
+            found_pad = true;
+            lines.push(line.to_string());
         } else {
             lines.push(line.to_string());
         }
@@ -7480,15 +7530,20 @@ fn patch_zrox_f4(settings_path: &Path) {
     if !found_lang {
         lines.insert(0, "language = pt-BR".to_string());
     }
+    if !found_pad {
+        lines.push("pad.menu = View+Menu".to_string());
+    }
     let _ = std::fs::write(settings_path, lines.join("\n") + "\n");
 }
 
 /// Copia o Mod Menu Z-ROX PT-BR para `mods\Z-ROX` do runner ativo e garante F4.
+/// Sem fonte em disco, usa o executável embutido no VIcomp. Também grava o
+/// helper Select+Start ao lado do Z-ROX em cada destino.
 fn sync_zrox_to_runner(job: &LaunchJob) -> Result<String, String> {
-    let src_dir = zrox_source_dir(&job.larp, job.zrox_path.as_deref())
-        .ok_or("Mod Menu Z-ROX PT-BR não encontrado (mods/Z-ROX)".to_string())?;
-    let src_exe = zrox_exe_in(&src_dir)
-        .ok_or("Executável do Z-ROX PT-BR não encontrado na pasta de origem".to_string())?;
+    let src_dir = zrox_source_dir(&job.larp, job.zrox_path.as_deref());
+    let src_exe = src_dir
+        .as_ref()
+        .and_then(|d| zrox_exe_in(d));
 
     let mut mods_roots: Vec<PathBuf> = vec![job.larp.join("mods")];
     if job.runner_dir != job.larp {
@@ -7499,40 +7554,127 @@ fn sync_zrox_to_runner(job: &LaunchJob) -> Result<String, String> {
         let dest = mods_root.join("Z-ROX");
         std::fs::create_dir_all(&dest)
             .map_err(|e| format!("Falha ao criar {}: {e}", dest.display()))?;
-        let exe_name = src_exe
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| "Z-ROX.exe".to_string());
-        let dest_exe = dest.join(&exe_name);
-        copy_if_newer(&src_exe, &dest_exe)?;
+        let dest_exe = if let Some(src) = &src_exe {
+            let exe_name = src
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| "Z-ROX.exe".to_string());
+            let d = dest.join(&exe_name);
+            copy_if_newer(src, &d)?;
+            d
+        } else {
+            let d = dest.join("Z-ROX-cyberlixo-version-ptbr.exe");
+            write_payload_if_needed(&d, PAYLOAD_ZROX_PTBR)?;
+            d
+        };
         last_exe = Some(dest_exe);
 
-        let settings_src = src_dir.join("Z-ROX settings.txt");
+        write_payload_if_needed(&dest.join("zrox-pad-toggle.exe"), PAYLOAD_ZROX_PAD_TOGGLE)?;
+
         let settings_dst = dest.join("Z-ROX settings.txt");
-        if settings_src.exists() {
-            copy_if_newer(&settings_src, &settings_dst)?;
+        if let Some(src_d) = &src_dir {
+            let settings_src = src_d.join("Z-ROX settings.txt");
+            if settings_src.exists() {
+                copy_if_newer(&settings_src, &settings_dst)?;
+            }
         }
         patch_zrox_f4(&settings_dst);
 
-        for rel in [
-            "Data/settings.toml",
-            "Data/store.txt",
-            "Data/window.txt",
-            "Data/menu lists.txt",
-        ] {
-            let s = src_dir.join(rel);
-            if s.exists() {
-                copy_if_newer(&s, &dest.join(rel))?;
+        if let Some(src_d) = &src_dir {
+            for rel in [
+                "Data/settings.toml",
+                "Data/store.txt",
+                "Data/window.txt",
+                "Data/menu lists.txt",
+            ] {
+                let s = src_d.join(rel);
+                if s.exists() {
+                    copy_if_newer(&s, &dest.join(rel))?;
+                }
             }
         }
     }
     Ok(format!(
-        "Mod Menu Z-ROX PT-BR sincronizado ({}) — menu na tecla F4.",
+        "Mod Menu Z-ROX PT-BR sincronizado ({}) — F4 no teclado ou Select+Start no controle.",
         last_exe
             .as_ref()
             .map(|p| p.display().to_string())
             .unwrap_or_default()
     ))
+}
+
+/// Grava um payload embutido apenas se o destino estiver ausente ou diferente.
+fn write_payload_if_needed(dst: &Path, bytes: &[u8]) -> Result<bool, String> {
+    if let Ok(m) = std::fs::metadata(dst) {
+        if m.len() == bytes.len() as u64 {
+            return Ok(false);
+        }
+    }
+    if let Some(parent) = dst.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("Falha ao criar {}: {e}", parent.display()))?;
+    }
+    std::fs::write(dst, bytes)
+        .map_err(|e| format!("Falha ao gravar {}: {e}", dst.display()))?;
+    Ok(true)
+}
+
+/// Sync universal de mods: garante o suporte BBC (rádio no seletor nativo +
+/// menus F9/F10 do runner) instalado na pasta do runner ativo a partir dos
+/// payloads embutidos, nos dois layouts usados pelos runners:
+/// LARP (`bin\` + `bin\mods\`) e runner alternativo (raiz + `mods\`).
+fn sync_mods_to_runner(job: &LaunchJob) -> Result<String, String> {
+    let larp = &job.larp;
+    let mut written = 0usize;
+    let mut put = |dst: PathBuf, bytes: &[u8]| -> Result<(), String> {
+        if write_payload_if_needed(&dst, bytes)? {
+            written += 1;
+        }
+        Ok(())
+    };
+    put(larp.join("bin").join("bbc_mods.dll"), PAYLOAD_BBC_MODS)?;
+    put(larp.join("bin").join("mods").join("custom_radio.dll"), PAYLOAD_CUSTOM_RADIO)?;
+    put(larp.join("bin").join("xinput1_4.dll"), PAYLOAD_XINPUT)?;
+
+    if job.runner_dir != *larp {
+        let rd = &job.runner_dir;
+        put(rd.join("bbc_mods.dll"), PAYLOAD_BBC_MODS)?;
+        put(rd.join("xinput1_4.dll"), PAYLOAD_XINPUT)?;
+        put(rd.join("mods").join("bbc_mods.dll"), PAYLOAD_BBC_MODS)?;
+        put(rd.join("mods").join("custom_radio.dll"), PAYLOAD_CUSTOM_RADIO)?;
+    }
+
+    LauncherApp::ensure_custom_radio_on(larp);
+    if job.runner_dir != *larp {
+        LauncherApp::ensure_custom_radio_on(&job.runner_dir);
+    }
+
+    Ok(format!(
+        "Mods universalizados para o {} ({written} arquivo(s) do suporte de rádio instalados): F1 Rádios Personalizadas | F4 ou Select+Start Z-ROX PT-BR | F9/F10 menus do runner.",
+        job.runner_name
+    ))
+}
+
+/// Inicia o helper que traduz Select+Start (View+Menu) juntos na tecla F4.
+/// O mutex interno dele evita instâncias duplicadas.
+fn spawn_pad_toggle(job: &LaunchJob) {
+    use std::os::windows::process::CommandExt;
+    for dir in [
+        job.runner_dir.join("mods").join("Z-ROX"),
+        job.larp.join("mods").join("Z-ROX"),
+    ] {
+        let exe = dir.join("zrox-pad-toggle.exe");
+        if exe.exists() {
+            let _ = Command::new(&exe)
+                .current_dir(&dir)
+                .creation_flags(CREATE_NO_WINDOW)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn();
+            return;
+        }
+    }
 }
 
 fn spawn_zrox_menu(job: &LaunchJob) -> Result<String, String> {

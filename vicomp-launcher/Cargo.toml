@@ -1,6 +1,6 @@
 [package]
 name = "vicomp-launcher"
-version = "0.1.0"
+version = "0.4.1"
 edition = "2021"
 description = "VIcomp Desktop Launcher - Modern dark UI with hardware telemetry, AMD/NVIDIA support"
 publish = false
